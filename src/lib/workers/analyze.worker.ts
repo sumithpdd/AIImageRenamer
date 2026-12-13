@@ -185,7 +185,9 @@ async function analyzeSingleImage(
       .slice(0, 40);
 
     const categoryName = (analysisResult.category || 'photo').toString().toLowerCase().trim();
-    const colorNames = Array.isArray(analysisResult.colors) ? analysisResult.colors.slice(0, 5) : [];
+    const colorNames: string[] = Array.isArray(analysisResult.colors)
+      ? analysisResult.colors.map((c: any) => String(c)).slice(0, 5)
+      : [];
     const styleName = analysisResult.style || null;
     const moodName = analysisResult.mood || null;
 
@@ -203,14 +205,16 @@ async function analyzeSingleImage(
       'personal',
       'event'
     ];
-    const rawTags = Array.isArray(analysisResult.tags)
-      ? analysisResult.tags.map((t: any) => String(t).toLowerCase().trim()).filter(Boolean)
+    const rawTags: string[] = Array.isArray(analysisResult.tags)
+      ? analysisResult.tags
+          .map((t: any) => String(t).toLowerCase().trim())
+          .filter((t: string) => Boolean(t))
       : [];
     if (CLEANUP_FACETS.includes(categoryName) && !rawTags.includes(categoryName)) {
       rawTags.unshift(categoryName);
     }
     // Dedupe while preserving order
-    const tagNames = Array.from(new Set(rawTags)).slice(0, 12);
+    const tagNames: string[] = Array.from(new Set(rawTags)).slice(0, 12);
 
     const [tagItems, colorItems, categoryItem, styleItem, moodItem] = await Promise.all([
       Promise.all(tagNames.map((name: string) => getOrCreateTaxonomy('tag', name))),

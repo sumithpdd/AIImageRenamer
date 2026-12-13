@@ -255,16 +255,40 @@ function OverviewTab({
       {/* Path */}
       <div className="info-section">
         <label>Path</label>
-        <p className="mono small">{image.path}</p>
-        {onRevealInFolder && (
+        <p className="mono small path-reveal-line" title={image.path}>
+          {image.path}
+        </p>
+        <div className="reveal-folder-actions">
+          {onRevealInFolder && (
+            <button
+              type="button"
+              className="btn-primary btn-sm reveal-folder-btn"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onRevealInFolder();
+              }}
+            >
+              📂 Show in folder
+            </button>
+          )}
           <button
             type="button"
-            className="btn-secondary btn-sm reveal-folder-btn"
-            onClick={onRevealInFolder}
+            className="btn-secondary btn-sm"
+            onClick={async (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              try {
+                await navigator.clipboard.writeText(image.path);
+              } catch {
+                // ignore
+              }
+            }}
+            title="Copy full file path"
           >
-            📂 Show in folder
+            Copy path
           </button>
-        )}
+        </div>
       </div>
 
       {/* Delete from project + disk */}

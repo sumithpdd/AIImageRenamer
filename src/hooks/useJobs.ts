@@ -138,11 +138,11 @@ export function useJobs(projectId?: string, options?: {
 
         // Preserve watched seeds for jobs not yet returned by the API
         const nextStatusMap = new Map<string, Job['status']>();
-        for (const [id, status] of prevJobsRef.current) {
+        Array.from(prevJobsRef.current.entries()).forEach(([id, status]) => {
           if (watchedJobIdsRef.current.has(id) && !isTerminalStatus(status)) {
             nextStatusMap.set(id, status);
           }
-        }
+        });
         for (const job of nextJobs) {
           nextStatusMap.set(job.id, job.status);
         }

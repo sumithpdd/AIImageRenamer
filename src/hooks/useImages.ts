@@ -364,7 +364,17 @@ export function useImages(
         showNotification(data.error, 'error');
         return;
       }
-      showNotification(`Opened folder: ${data.folder || image.path}`);
+      // Browser clipboard as extra fallback (works even if OS Explorer is blocked)
+      try {
+        await navigator.clipboard.writeText(data.folder || image.path);
+      } catch {
+        // ignore
+      }
+      showNotification(
+        data.copiedToClipboard
+          ? `Folder: ${data.folder} (path copied — paste in Explorer address bar if it didn’t open)`
+          : `Opening: ${data.folder || image.path}`
+      );
     } catch (err) {
       showNotification('Could not open folder', 'error');
     }
@@ -426,11 +436,12 @@ export function useImages(
         return null;
       }
 
-      const byId = new Map(
-        (data.results || [])
-          .filter((r: any) => r.success && r.image)
-          .map((r: any) => [r.imageId, r.image])
-      );
+      const byId = new Map<string, Record<string, any>>();
+      for (const r of data.results || []) {
+        if (r.success && r.image) {
+          byId.set(r.imageId, r.image);
+        }
+      }
 
       setImages(prev =>
         prev.map(img => {

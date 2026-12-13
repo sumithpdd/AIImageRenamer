@@ -1186,7 +1186,19 @@ code, .mono {
 }
 
 .reveal-folder-btn {
-  margin-top: 8px;
+  margin-top: 0;
+}
+
+.reveal-folder-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.path-reveal-line {
+  word-break: break-all;
+  line-height: 1.35;
 }
 
 .form-group {

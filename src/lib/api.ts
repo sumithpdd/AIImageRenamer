@@ -58,6 +58,24 @@ type AsyncJobResponse = {
   renamed?: number;
   removed?: number;
   kept?: number;
+  // Organize sync response fields
+  moved?: number;
+  skipped?: number;
+  markedToDelete?: number;
+  foldersCreated?: string[];
+};
+
+export type BatchMetadataResponse = {
+  success?: boolean;
+  updated?: number;
+  failed?: number;
+  error?: string;
+  results?: Array<{
+    imageId: string;
+    success: boolean;
+    error?: string;
+    image?: Record<string, any>;
+  }>;
 };
 
 async function startAsyncJob(url: string, options?: RequestInit): Promise<AsyncJobResponse> {
@@ -231,7 +249,7 @@ export const batchUpdateImageMetadata = async (
     scene?: string;
     tags?: string[];
   }>
-) => {
+): Promise<BatchMetadataResponse> => {
   const res = await fetch(`${API_BASE}/projects/${projectId}/images/batch-update`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

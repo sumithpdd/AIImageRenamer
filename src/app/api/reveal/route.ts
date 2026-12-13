@@ -1,24 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { spawn } from 'child_process';
+import { execFile, spawn } from 'child_process';
+import { promisify } from 'util';
 import fs from 'fs/promises';
+import os from 'os';
 import path from 'path';
 
-function runDetached(command: string, args: string[]): void {
-  const child = spawn(command, args, {
-    detached: true,
-    stdio: 'ignore',
-    windowsHide: true,
-    shell: false
-  });
-  child.on('error', (err) => {
-    console.error('Reveal spawn error:', err);
-  });
-  child.unref();
-}
+const execFileAsync = promisify(execFile);
 
 /**
  * POST /api/reveal
- * Open Windows Explorer on a local file/folder.
+ * Open the local folder (and select the file when possible) in Windows Explorer.
  * Body: { path: string }
  */
 export async function POST(request: NextRequest) {
@@ -43,29 +34,81 @@ export async function POST(request: NextRequest) {
     }
 
     const folder = stats.isDirectory() ? normalized : path.win32.dirname(normalized);
+    const methods: string[] = [];
 
     if (process.platform === 'win32') {
-      // PowerShell Start-Process runs in the user session (Node spawn of explorer is flaky).
-      // Prefer /select on the file; fall back to opening the folder.
-      const arg = stats.isFile()
-        ? `/select,${normalized}`
-        : folder;
-      const escaped = arg.replace(/'/g, "''");
-      const ps =
-        `try { Start-Process -FilePath explorer.exe -ArgumentList @('${escaped}') } ` +
-        `catch { Start-Process -FilePath explorer.exe -ArgumentList @('${folder.replace(/'/g, "''")}') }`;
-      runDetached('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps]);
+      // 1) Most reliable: open the folder via shell file-protocol handler
+      try {
+        await execFileAsync('rundll32.exe', ['url.dll,FileProtocolHandler', folder], {
+          windowsHide: true,
+          timeout: 8000
+        });
+        methods.push('rundll32-folder');
+      } catch (e: any) {
+        console.warn('rundll32 open failed:', e?.message || e);
+      }
+
+      // 2) Try to select the file (best-effort; may no-op on some setups)
+      if (stats.isFile()) {
+        try {
+          // Write a tiny .cmd — more reliable than nested quoting from Node
+          const cmdPath = path.join(os.tmpdir(), `ai-renamer-reveal-${Date.now()}.cmd`);
+          const cmdBody =
+            `@echo off\r\n` +
+            `explorer.exe /select,"${normalized}"\r\n` +
+            `del "%~f0"\r\n`;
+          await fs.writeFile(cmdPath, cmdBody, 'utf8');
+          spawn('cmd.exe', ['/c', cmdPath], {
+            detached: true,
+            stdio: 'ignore',
+            windowsHide: true
+          }).unref();
+          methods.push('cmd-select');
+        } catch (e: any) {
+          console.warn('explorer select failed:', e?.message || e);
+        }
+      }
+
+      // 3) Copy path to clipboard so the user can paste into Explorer if UI is blocked
+      try {
+        const clip = stats.isFile() ? normalized : folder;
+        await execFileAsync(
+          'powershell.exe',
+          [
+            '-NoProfile',
+            '-ExecutionPolicy',
+            'Bypass',
+            '-Command',
+            `Set-Clipboard -Value '${clip.replace(/'/g, "''")}'`
+          ],
+          { windowsHide: true, timeout: 8000 }
+        );
+        methods.push('clipboard');
+      } catch (e: any) {
+        console.warn('clipboard copy failed:', e?.message || e);
+      }
     } else if (process.platform === 'darwin') {
-      runDetached('open', stats.isFile() ? ['-R', normalized] : [normalized]);
+      await execFileAsync('open', stats.isFile() ? ['-R', normalized] : [folder]);
+      methods.push('open');
     } else {
-      runDetached('xdg-open', [folder]);
+      await execFileAsync('xdg-open', [folder]);
+      methods.push('xdg-open');
     }
 
-    console.log(`📂 Revealed folder=${folder} file=${stats.isFile() ? normalized : ''}`);
+    if (methods.length === 0) {
+      return NextResponse.json(
+        { error: `Could not open folder. Path: ${folder}` },
+        { status: 500 }
+      );
+    }
+
+    console.log(`📂 Revealed ${folder} via ${methods.join('+')}`);
     return NextResponse.json({
       success: true,
       path: normalized,
-      folder
+      folder,
+      methods,
+      copiedToClipboard: methods.includes('clipboard')
     });
   } catch (error: any) {
     console.error('Reveal path error:', error);
