@@ -264,19 +264,40 @@ function CardActions({
   onDelete: () => void;
   onRevealInFolder?: () => void;
 }) {
+  const stop = (e: React.MouseEvent, fn?: () => void) => {
+    e.preventDefault();
+    e.stopPropagation();
+    fn?.();
+  };
+
   return (
-    <div className="card-actions">
+    <div className="card-actions" onClick={(e) => e.stopPropagation()}>
       {onRevealInFolder && (
         <button
-          onClick={onRevealInFolder}
+          type="button"
+          onClick={(e) => stop(e, onRevealInFolder)}
           className="btn-icon"
           title="Show in folder"
         >
           📂
         </button>
       )}
-      <button onClick={onEdit} className="btn-icon" title="Rename">✏️</button>
-      <button onClick={onDelete} className="btn-icon danger" title="Delete from disk">🗑️</button>
+      <button
+        type="button"
+        onClick={(e) => stop(e, onEdit)}
+        className="btn-icon"
+        title="Rename"
+      >
+        ✏️
+      </button>
+      <button
+        type="button"
+        onClick={(e) => stop(e, onDelete)}
+        className="btn-icon danger"
+        title="Delete from disk"
+      >
+        🗑️
+      </button>
     </div>
   );
 }

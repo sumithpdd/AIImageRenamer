@@ -116,10 +116,12 @@ export const deleteImage = async (
   imageId: string,
   deleteFile = true
 ) => {
-  const res = await fetch(
-    `${API_BASE}/projects/${projectId}/images/${imageId}?deleteFile=${deleteFile}`,
-    { method: 'DELETE' }
-  );
+  // Use POST body — image IDs often end in .jpg/.png and break DELETE path routes
+  const res = await fetch(`${API_BASE}/projects/${projectId}/images/remove`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ imageId, deleteFile })
+  });
   return res.json();
 };
 

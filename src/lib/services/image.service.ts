@@ -256,6 +256,43 @@ export async function deleteImage(
 ): Promise<{ success: boolean; error?: string }> {
   try {
     const imageResult = await getImage(projectId, imageId);
+    if (!imageResult.success || !imageResult.image) {
+      return { success: false, error: imageResult.error || 'Image not found' };
+    }
+
+    const image = imageResult.image;
+
+    // Disk first when requested — fail before wiping the project record
+    if (deleteFromDisk) {
+      if (!image.path) {
+        return { success: false, error: 'Image has no local path — cannot delete from disk' };
+      }
+      const fs = await import('fs/promises');
+      try {
+        await fs.unlink(image.path);
+        console.log(`🗑️ Deleted from disk: ${image.path}`);
+      } catch (diskErr: any) {
+        const code = diskErr?.code;
+        if (code !== 'ENOENT') {
+          console.error(`❌ Disk delete failed for ${image.path}:`, diskErr?.message || diskErr);
+          return {
+            success: false,
+            error: `Disk delete failed: ${diskErr?.message || 'unknown error'}`
+          };
+        }
+        console.warn(`⚠️ File already missing on disk: ${image.path}`);
+      }
+    }
+
+    if (deleteFromCloudStorage) {
+      // Prefer basename — Storage keys are under projects/{name}/images/{filename}
+      const pathMod = await import('path');
+      const storageKey = image.currentName || pathMod.basename(image.path || '');
+      if (storageKey) {
+        await deleteFromStorage(projectName, storageKey);
+      }
+    }
+
     inMemoryImages.delete(imageId);
 
     const db = getDb();
@@ -268,22 +305,6 @@ export async function deleteImage(
           .delete();
       } catch (error) {
         if (!noteQuota(error)) throw error;
-      }
-    }
-
-    if (deleteFromCloudStorage && imageResult.success && imageResult.image) {
-      await deleteFromStorage(
-        projectName,
-        imageResult.image.currentName
-      );
-    }
-
-    if (deleteFromDisk && imageResult.success && imageResult.image) {
-      const fs = await import('fs/promises');
-      try {
-        await fs.unlink(imageResult.image.path);
-      } catch {
-        // File might not exist.
       }
     }
 

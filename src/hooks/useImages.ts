@@ -362,7 +362,9 @@ export function useImages(
       const data = await api.revealInFolder(image.path);
       if (data.error) {
         showNotification(data.error, 'error');
+        return;
       }
+      showNotification(`Opened folder: ${data.folder || image.path}`);
     } catch (err) {
       showNotification('Could not open folder', 'error');
     }
