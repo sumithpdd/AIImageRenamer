@@ -25,3 +25,10 @@ export {
   markFirestoreQuotaExceeded,
   clearFirestoreQuotaCooldown
 } from './firestore-quota';
+
+export {
+  sleep,
+  formatGoogleError,
+  isTransientGoogleError,
+  withRetries
+} from './retry.utils';

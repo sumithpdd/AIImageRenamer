@@ -9,4 +9,5 @@ export { CreateProjectModal } from './CreateProjectModal';
 export { JobViewer, JobIndicator } from './JobViewer';
 export { TagEditor } from './TagEditor';
 export { TagFilterBar } from './TagFilterBar';
+export { MetadataSpreadsheet } from './MetadataSpreadsheet';
 export { RunningJobsBar } from './RunningJobsBar';

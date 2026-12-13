@@ -40,6 +40,12 @@ export {
   batchUpdateImageTags
 } from './tagging.service';
 
+export {
+  updateImageMetadata,
+  batchUpdateImageMetadata
+} from './metadata.service';
+export type { MetadataPatch, MetadataUpdateResult } from './metadata.service';
+
 // Storage operations
 export {
   uploadImage,

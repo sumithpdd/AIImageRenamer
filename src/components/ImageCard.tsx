@@ -12,6 +12,7 @@ interface ImageCardProps {
   onPreview: () => void;
   onRename: (newName: string) => void;
   onDelete: () => void;
+  onRevealInFolder?: () => void;
   onTagClick?: (tag: string) => void;
 }
 
@@ -23,6 +24,7 @@ export function ImageCard({
   onPreview, 
   onRename, 
   onDelete,
+  onRevealInFolder,
   onTagClick
 }: ImageCardProps) {
   const [editMode, setEditMode] = useState(false);
@@ -40,12 +42,17 @@ export function ImageCard({
     if (image.suggestedName) onRename(image.suggestedName);
   };
 
+  const markedToDelete = (image.metadata?.tags || []).some(
+    (t: string) => String(t).toLowerCase() === 'to-delete'
+  );
+
   const cardClasses = [
     'image-card',
     selected && 'selected',
     image.isNew && 'new',
     image.isDuplicate && 'duplicate',
-    image.renamed && 'renamed'
+    image.renamed && 'renamed',
+    markedToDelete && 'to-delete'
   ].filter(Boolean).join(' ');
 
   return (
@@ -79,7 +86,8 @@ export function ImageCard({
 
         <CardActions 
           onEdit={() => setEditMode(true)} 
-          onDelete={onDelete} 
+          onDelete={onDelete}
+          onRevealInFolder={onRevealInFolder}
         />
         
         <div className="card-status">
@@ -105,8 +113,14 @@ function Checkbox({ selected, onToggle }: { selected: boolean; onToggle: () => v
 }
 
 function Badges({ image }: { image: any }) {
+  const markedToDelete = (image.metadata?.tags || []).some(
+    (t: string) => String(t).toLowerCase() === 'to-delete'
+  );
   return (
     <>
+      {markedToDelete && (
+        <div className="badge to-delete-badge" title="Marked to-delete">To-delete</div>
+      )}
       {image.isNew && (
         <div className="badge new-badge" title="New in last scan">New</div>
       )}
@@ -241,11 +255,28 @@ function ImageInfo({
   );
 }
 
-function CardActions({ onEdit, onDelete }: { onEdit: () => void; onDelete: () => void }) {
+function CardActions({
+  onEdit,
+  onDelete,
+  onRevealInFolder
+}: {
+  onEdit: () => void;
+  onDelete: () => void;
+  onRevealInFolder?: () => void;
+}) {
   return (
     <div className="card-actions">
+      {onRevealInFolder && (
+        <button
+          onClick={onRevealInFolder}
+          className="btn-icon"
+          title="Show in folder"
+        >
+          📂
+        </button>
+      )}
       <button onClick={onEdit} className="btn-icon" title="Rename">✏️</button>
-      <button onClick={onDelete} className="btn-icon danger" title="Remove">🗑️</button>
+      <button onClick={onDelete} className="btn-icon danger" title="Delete from disk">🗑️</button>
     </div>
   );
 }

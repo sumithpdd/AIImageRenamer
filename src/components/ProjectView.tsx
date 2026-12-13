@@ -6,6 +6,9 @@ import { ImageCard } from './ImageCard';
 import { TagFilterBar, ProjectTagCount } from './TagFilterBar';
 import { getImageUrl } from '@/lib/api';
 
+export type ImageSortKey = 'name' | 'date' | 'size' | 'path' | 'status';
+export type ImageSortDir = 'asc' | 'desc';
+
 interface ProjectViewProps {
   project: any;
   images: any[];
@@ -14,6 +17,10 @@ interface ProjectViewProps {
   setFilter: (filter: string) => void;
   search: string;
   setSearch: (value: string) => void;
+  sortKey: ImageSortKey;
+  sortDir: ImageSortDir;
+  onSortChange: (key: ImageSortKey) => void;
+  onToggleSortDir: () => void;
   selectedTags: string[];
   projectTags: ProjectTagCount[];
   onToggleTagFilter: (tag: string) => void;
@@ -30,11 +37,14 @@ interface ProjectViewProps {
   onRenameWithAI: () => void;
   onCleanPatterns: () => void;
   onRemoveDuplicates: () => void;
+  onOrganizeFolders: () => void;
+  onEditSpreadsheet: () => void;
   onToggleSelect: (imageId: string) => void;
   onSelectAll: () => void;
   onPreview: (image: any) => void;
   onRename: (image: any, newName: string) => void;
   onDelete: (image: any) => void;
+  onRevealInFolder: (image: any) => void;
 }
 
 export function ProjectView({ 
@@ -45,6 +55,10 @@ export function ProjectView({
   setFilter,
   search,
   setSearch,
+  sortKey,
+  sortDir,
+  onSortChange,
+  onToggleSortDir,
   selectedTags,
   projectTags,
   onToggleTagFilter,
@@ -61,11 +75,14 @@ export function ProjectView({
   onRenameWithAI, 
   onCleanPatterns,
   onRemoveDuplicates,
+  onOrganizeFolders,
+  onEditSpreadsheet,
   onToggleSelect, 
   onSelectAll, 
   onPreview, 
   onRename, 
-  onDelete 
+  onDelete,
+  onRevealInFolder
 }: ProjectViewProps) {
   const [viewMode, setViewMode] = useState<'grid' | 'table'>('grid');
   const hasAnyImages = stats.total > 0 || images.length > 0;
@@ -93,6 +110,10 @@ export function ProjectView({
               setFilter={setFilter}
               search={search}
               setSearch={setSearch}
+              sortKey={sortKey}
+              sortDir={sortDir}
+              onSortChange={onSortChange}
+              onToggleSortDir={onToggleSortDir}
               viewMode={viewMode}
               setViewMode={setViewMode}
               selectedImages={selectedImages}
@@ -101,6 +122,8 @@ export function ProjectView({
               onSelectAll={onSelectAll}
               onCleanPatterns={onCleanPatterns}
               onRemoveDuplicates={onRemoveDuplicates}
+              onOrganizeFolders={onOrganizeFolders}
+              onEditSpreadsheet={onEditSpreadsheet}
               onAnalyzeSelected={onAnalyzeSelected}
               onAnalyzeAll={onAnalyzeAll}
               onRenameWithAI={onRenameWithAI}
@@ -136,6 +159,7 @@ export function ProjectView({
                 onPreview={() => onPreview(image)}
                 onRename={(newName) => onRename(image, newName)}
                 onDelete={() => onDelete(image)}
+                onRevealInFolder={() => onRevealInFolder(image)}
                 onTagClick={onToggleTagFilter}
               />
             ))}
@@ -258,6 +282,10 @@ interface ActionBarProps {
   setFilter: (filter: string) => void;
   search: string;
   setSearch: (value: string) => void;
+  sortKey: ImageSortKey;
+  sortDir: ImageSortDir;
+  onSortChange: (key: ImageSortKey) => void;
+  onToggleSortDir: () => void;
   viewMode: 'grid' | 'table';
   setViewMode: (mode: 'grid' | 'table') => void;
   selectedImages: Set<string>;
@@ -266,16 +294,30 @@ interface ActionBarProps {
   onSelectAll: () => void;
   onCleanPatterns: () => void;
   onRemoveDuplicates: () => void;
+  onOrganizeFolders: () => void;
+  onEditSpreadsheet: () => void;
   onAnalyzeSelected: () => void;
   onAnalyzeAll: () => void;
   onRenameWithAI: () => void;
 }
+
+const SORT_OPTIONS: { key: ImageSortKey; label: string }[] = [
+  { key: 'name', label: 'Name' },
+  { key: 'date', label: 'Date' },
+  { key: 'size', label: 'Size' },
+  { key: 'path', label: 'Folder' },
+  { key: 'status', label: 'Status' }
+];
 
 function ActionBar({ 
   filter, 
   setFilter, 
   search,
   setSearch,
+  sortKey,
+  sortDir,
+  onSortChange,
+  onToggleSortDir,
   viewMode,
   setViewMode,
   selectedImages, 
@@ -284,13 +326,16 @@ function ActionBar({
   onSelectAll, 
   onCleanPatterns,
   onRemoveDuplicates,
+  onOrganizeFolders,
+  onEditSpreadsheet,
   onAnalyzeSelected, 
   onAnalyzeAll, 
   onRenameWithAI 
 }: ActionBarProps) {
-  const filters = ['all', 'new', 'pending', 'analyzed', 'renamed', 'duplicates'];
+  const filters = ['all', 'new', 'pending', 'analyzed', 'renamed', 'duplicates', 'to-delete'];
   const analyzeBusy = isActionPending?.('analyze');
   const renameBusy = isActionPending?.('rename') || isActionPending?.('clean');
+  const organizeBusy = isActionPending?.('organize');
   
   return (
     <div className="action-bar">
@@ -299,10 +344,10 @@ function ActionBar({
           {filters.map(f => (
             <button 
               key={f}
-              className={`filter-tab ${filter === f ? 'active' : ''}`}
+              className={`filter-tab ${filter === f ? 'active' : ''} ${f === 'to-delete' ? 'danger' : ''}`}
               onClick={() => setFilter(f)}
             >
-              {f.charAt(0).toUpperCase() + f.slice(1)}
+              {f === 'to-delete' ? 'To-delete' : f.charAt(0).toUpperCase() + f.slice(1)}
             </button>
           ))}
         </div>
@@ -313,6 +358,29 @@ function ActionBar({
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search by name, title, or tags..."
           />
+        </div>
+        <div className="sort-controls" title="Sort images">
+          <label className="sort-label" htmlFor="image-sort">Sort</label>
+          <select
+            id="image-sort"
+            className="sort-select"
+            value={sortKey}
+            onChange={(e) => onSortChange(e.target.value as ImageSortKey)}
+          >
+            {SORT_OPTIONS.map(opt => (
+              <option key={opt.key} value={opt.key}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+          <button
+            type="button"
+            className="sort-dir-btn"
+            onClick={onToggleSortDir}
+            title={sortDir === 'asc' ? 'Ascending — click to reverse' : 'Descending — click to reverse'}
+          >
+            {sortDir === 'asc' ? '↑' : '↓'}
+          </button>
         </div>
         <div className="view-toggle">
           <button
@@ -336,6 +404,14 @@ function ActionBar({
         <button className="btn-ghost" onClick={onSelectAll}>
           {selectedImages.size === imageCount ? 'Deselect All' : 'Select All'}
         </button>
+        <button
+          className="btn-secondary"
+          onClick={onEditSpreadsheet}
+          disabled={selectedImages.size === 0 && imageCount === 0}
+          title="Excel-like editor for catalog name, title, tags, category…"
+        >
+          📊 Edit sheet{selectedImages.size > 0 ? ` (${selectedImages.size})` : ''}
+        </button>
         <button 
           className="btn-secondary" 
           onClick={onCleanPatterns} 
@@ -349,6 +425,14 @@ function ActionBar({
           title="Delete duplicate files from this project (keeps one copy of each group)"
         >
           🗑️ Remove Duplicates
+        </button>
+        <button
+          className="btn-secondary"
+          onClick={onOrganizeFolders}
+          disabled={organizeBusy}
+          title="Create category folders and move files; mark junk as to-delete"
+        >
+          {organizeBusy ? <span className="spinner" /> : '📂 Organize Folders'}
         </button>
         <button 
           className="btn-secondary" 

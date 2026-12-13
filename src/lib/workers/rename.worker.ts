@@ -3,6 +3,7 @@ import path from 'path';
 import { isStorageConfigured } from '@/lib/firebase';
 import { updateJobProgress, completeJob, shouldStopJob } from '@/lib/jobs';
 import { BATCH_CONCURRENCY, processConcurrently } from '@/lib/utils/batch.utils';
+import { formatGoogleError } from '@/lib/utils/retry.utils';
 import { updateProjectStats } from '@/lib/services/project.service';
 import { getImage, updateImage } from '@/lib/services/image.service';
 import { renameImageInStorage } from '@/lib/services/storage.service';
@@ -87,7 +88,10 @@ async function renameSingleImage(
 
     if (useStorage && imageData.storageUrl) {
       const storageResult = await renameImageInStorage(projectName, oldName, newFullName);
-      if (storageResult.success && storageResult.url) {
+      if (!storageResult.success) {
+        // Local rename already happened — keep going but surface storage failure
+        console.warn(`⚠️ Local rename ok, storage rename failed for ${oldName}: ${storageResult.error}`);
+      } else if (storageResult.url) {
         storageUrl = storageResult.url;
         storagePath = storageResult.storagePath;
       }
@@ -107,7 +111,7 @@ async function renameSingleImage(
 
     return { imageId, oldName, newName: newFullName, success: true };
   } catch (err: any) {
-    return { imageId, success: false, error: err.message };
+    return { imageId, success: false, error: formatGoogleError(err) };
   }
 }
 

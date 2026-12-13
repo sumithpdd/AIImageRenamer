@@ -4,36 +4,43 @@ import { getGenAI, getCandidateModels, getDefaultModel } from '@/lib/gemini';
 import { MIME_TYPES } from '@/lib/helpers';
 import { updateJobProgress, completeJob, shouldStopJob } from '@/lib/jobs';
 import { BATCH_CONCURRENCY, processConcurrently } from '@/lib/utils/batch.utils';
+import { formatGoogleError, isTransientGoogleError, withRetries } from '@/lib/utils/retry.utils';
 import { updateProjectStats } from '@/lib/services/project.service';
 import { getImage, updateImage } from '@/lib/services/image.service';
 import { getOrCreateTaxonomy } from '@/lib/services/taxonomy.service';
 
-const ANALYSIS_PROMPT = `Analyze this image comprehensively and return a JSON object with the following structure. Be detailed and accurate.
+const ANALYSIS_PROMPT = `You are organizing a messy media library for cleanup. Analyze this image and return ONLY valid JSON.
 
 {
   "suggestedName": "descriptive_filename_max_40_chars",
   "title": "A short descriptive title for this image",
   "description": "A detailed 2-3 sentence description of what's in the image",
-  "tags": ["tag1", "tag2", "tag3", "tag4", "tag5"],
+  "tags": ["tag1", "tag2", "tag3"],
   "colors": ["primary_color", "secondary_color", "accent_color"],
   "objects": ["main_object", "object2", "object3"],
-  "category": "one of: photo, illustration, graphic, screenshot, website-screenshot, logo, icon, banner, product, stock, document, artwork, ai-generated, design, social",
-  "subcategory": "more specific category like: landscape, portrait, product, interior, food, ui, marketing, event, personal, etc",
-  "style": "style description like: modern, vintage, minimalist, colorful, etc",
-  "mood": "emotional mood like: peaceful, energetic, professional, cozy, etc",
+  "category": "one of: photo, illustration, graphic, screenshot, website-screenshot, presentation, logo, icon, banner, product, stock, document, artwork, ai-generated, design, social, event",
+  "subcategory": "more specific e.g. landscape, portrait, ecommerce, slide, desktop-ui, mobile-ui, marketing, interior, food, personal",
+  "style": "style like modern, vintage, minimalist, colorful, corporate",
+  "mood": "mood like peaceful, energetic, professional, cozy",
   "textVisible": false,
-  "scene": "short scene type e.g. outdoor, desktop-ui, product-shot, people",
+  "scene": "short scene e.g. outdoor, product-shot, slide-deck, browser-ui, people",
   "confidence": 0.95
 }
 
-Rules for suggestedName:
-- Lowercase only
-- Use underscores instead of spaces
-- Max 40 characters
-- No file extension
-- Be descriptive: "modern_living_room_beige_sofa" not "image1"
+Cleanup classification (CRITICAL — tags may include MULTIPLE of these when they apply):
+- Always add "product" to tags when the image shows a sellable product, packaging, ecommerce listing, or product photography (phones, cars, food packaging, merch, etc.).
+- Always add "screenshot" to tags for OS/app UI captures, phone screen grabs, or browser chrome. Prefer category "screenshot".
+- Always add "website-screenshot" for full-page or site captures (often filenames like screencapture-*). Prefer category "website-screenshot".
+- Always add "presentation" for slides, decks, Keynote/PowerPoint-style layouts, speaker grids, or presentation graphics. Prefer category "presentation" when that is the primary type.
+- An image can be multi-tagged, e.g. ["product", "screenshot", "iphone"] or ["presentation", "event", "speakers"].
+- Also add useful cleanup tags: ai-generated, logo, icon, banner, social, personal, duplicate-candidate (only if it looks like a near-copy of a common stock/marketing asset).
 
-If a folder context is provided, use it as a soft hint for category/tags but prefer what you see in the image.
+Rules for suggestedName:
+- Lowercase only; underscores instead of spaces; max 40 chars; no extension
+- Prefer meaning over original filename junk (ChatGPT Image…, imgi_…, screencapture-…)
+- Good: "iphone_16_pro_desert_titanium" / "eastwest_homepage_desktop" / "aidevcamp_halloween_speakers"
+
+If a folder context is provided, treat it as a soft hint only — trust the pixels more.
 
 Return ONLY valid JSON, no markdown, no explanation.`;
 
@@ -96,37 +103,59 @@ async function analyzeSingleImage(
 
     for (const tryModel of modelsToTry) {
       try {
-        const res = await genAI.models.generateContent({
-          model: tryModel,
-          contents: [
-            {
-              inlineData: {
-                mimeType: MIME_TYPES[ext] || 'image/jpeg',
-                data: base64Image
-              }
-            },
-            { text: buildAnalysisPrompt(imageData.relativeDir || imageData.metadata?.sourceFolder) }
-          ]
-        });
+        const res = await withRetries(
+          async (attempt) => {
+            const out = await genAI.models.generateContent({
+              model: tryModel,
+              contents: [
+                {
+                  inlineData: {
+                    mimeType: MIME_TYPES[ext] || 'image/jpeg',
+                    data: base64Image
+                  }
+                },
+                { text: buildAnalysisPrompt(imageData.relativeDir || imageData.metadata?.sourceFolder) }
+              ]
+            });
+            let text = (out as any).text?.trim?.() ?? null;
+            if (!text) {
+              text = (out as any).response?.text?.()?.trim?.() ?? null;
+            }
+            if (!text) throw new Error('Empty response from Gemini');
+            return { out, text };
+          },
+          {
+            retries: 3,
+            baseDelayMs: 1000,
+            onRetry: (err, attempt, delayMs) => {
+              console.warn(
+                `⏳ Gemini retry ${attempt} for ${imageData.currentName} (${tryModel}) in ${delayMs}ms: ${formatGoogleError(err)}`
+              );
+            }
+          }
+        );
 
         usedModel = tryModel;
-        responseText = (res as any).text?.trim?.() ?? null;
-        if (!responseText) {
-          responseText = (res as any).response?.text?.()?.trim?.() ?? null;
-        }
-        if (!responseText) throw new Error('Empty response from Gemini');
+        responseText = res.text;
         break;
       } catch (modelError: any) {
         lastError = modelError;
         const msg = String(modelError?.message || modelError);
-        if (msg.includes('404') || msg.toLowerCase().includes('not found')) continue;
+        // Try next candidate model for missing models; also for stubborn transients
+        if (
+          msg.includes('404') ||
+          msg.toLowerCase().includes('not found') ||
+          isTransientGoogleError(modelError)
+        ) {
+          continue;
+        }
         throw modelError;
       }
     }
 
     if (!responseText) {
       throw new Error(
-        `No working model found. Last error: ${String(lastError?.message || lastError || 'Unknown')}`
+        `No working model found. Last error: ${formatGoogleError(lastError)}`
       );
     }
 
@@ -155,11 +184,33 @@ async function analyzeSingleImage(
       .replace(/_+/g, '_')
       .slice(0, 40);
 
-    const tagNames = Array.isArray(analysisResult.tags) ? analysisResult.tags.slice(0, 10) : [];
+    const categoryName = (analysisResult.category || 'photo').toString().toLowerCase().trim();
     const colorNames = Array.isArray(analysisResult.colors) ? analysisResult.colors.slice(0, 5) : [];
-    const categoryName = analysisResult.category || 'photo';
     const styleName = analysisResult.style || null;
     const moodName = analysisResult.mood || null;
+
+    // Ensure cleanup facets are filterable as tags (multi-tag allowed)
+    const CLEANUP_FACETS = [
+      'product',
+      'screenshot',
+      'website-screenshot',
+      'presentation',
+      'logo',
+      'icon',
+      'banner',
+      'ai-generated',
+      'social',
+      'personal',
+      'event'
+    ];
+    const rawTags = Array.isArray(analysisResult.tags)
+      ? analysisResult.tags.map((t: any) => String(t).toLowerCase().trim()).filter(Boolean)
+      : [];
+    if (CLEANUP_FACETS.includes(categoryName) && !rawTags.includes(categoryName)) {
+      rawTags.unshift(categoryName);
+    }
+    // Dedupe while preserving order
+    const tagNames = Array.from(new Set(rawTags)).slice(0, 12);
 
     const [tagItems, colorItems, categoryItem, styleItem, moodItem] = await Promise.all([
       Promise.all(tagNames.map((name: string) => getOrCreateTaxonomy('tag', name))),
@@ -204,14 +255,19 @@ async function analyzeSingleImage(
 
     return { imageId, suggestedName, metadata, success: true };
   } catch (err: any) {
-    await updateImage(projectId, imageId, {
-      status: 'error',
-      metadata: {
-        analysisError: err.message,
-        analysisModel: usedModel
-      }
-    });
-    return { imageId, error: err.message, success: false };
+    const message = formatGoogleError(err);
+    try {
+      await updateImage(projectId, imageId, {
+        status: 'error',
+        metadata: {
+          analysisError: message,
+          analysisModel: usedModel
+        }
+      });
+    } catch {
+      // best-effort status write
+    }
+    return { imageId, error: message, success: false };
   }
 }
 

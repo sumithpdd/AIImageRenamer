@@ -11,6 +11,7 @@ interface ImagePreviewProps {
   onClose: () => void;
   onRename: (newName: string) => void;
   onDelete: () => void;
+  onRevealInFolder?: () => void;
   onAddTag?: (tag: string) => void | Promise<void>;
   onRemoveTag?: (tag: string) => void | Promise<void>;
   onFilterTag?: (tag: string) => void;
@@ -22,6 +23,7 @@ export function ImagePreview({
   onClose,
   onRename,
   onDelete,
+  onRevealInFolder,
   onAddTag,
   onRemoveTag,
   onFilterTag
@@ -98,6 +100,7 @@ export function ImagePreview({
                 setNewName={setNewName}
                 onRename={handleRename}
                 onDelete={onDelete}
+                onRevealInFolder={onRevealInFolder}
                 onAddTag={onAddTag}
                 onRemoveTag={onRemoveTag}
                 onFilterTag={onFilterTag}
@@ -117,7 +120,11 @@ export function ImagePreview({
             )}
 
             {activeTab === 'details' && (
-              <DetailsTab image={image} metadata={metadata} />
+              <DetailsTab
+                image={image}
+                metadata={metadata}
+                onRevealInFolder={onRevealInFolder}
+              />
             )}
           </div>
         </div>
@@ -135,6 +142,7 @@ function OverviewTab({
   setNewName,
   onRename,
   onDelete,
+  onRevealInFolder,
   onAddTag,
   onRemoveTag,
   onFilterTag
@@ -147,6 +155,7 @@ function OverviewTab({
   setNewName: (name: string) => void;
   onRename: () => void;
   onDelete: () => void;
+  onRevealInFolder?: () => void;
   onAddTag?: (tag: string) => void | Promise<void>;
   onRemoveTag?: (tag: string) => void | Promise<void>;
   onFilterTag?: (tag: string) => void;
@@ -247,11 +256,20 @@ function OverviewTab({
       <div className="info-section">
         <label>Path</label>
         <p className="mono small">{image.path}</p>
+        {onRevealInFolder && (
+          <button
+            type="button"
+            className="btn-secondary btn-sm reveal-folder-btn"
+            onClick={onRevealInFolder}
+          >
+            📂 Show in folder
+          </button>
+        )}
       </div>
 
-      {/* Delete */}
+      {/* Delete from project + disk */}
       <button className="btn-delete" onClick={onDelete}>
-        🗑️ Remove from Project
+        🗑️ Delete from disk
       </button>
     </div>
   );
@@ -416,12 +434,29 @@ function AnalysisTab({
   );
 }
 
-function DetailsTab({ image, metadata }: { image: any; metadata: any }) {
+function DetailsTab({
+  image,
+  metadata,
+  onRevealInFolder
+}: {
+  image: any;
+  metadata: any;
+  onRevealInFolder?: () => void;
+}) {
   return (
     <div className="tab-content">
       {/* File Properties */}
       <div className="info-section">
         <label>File Properties</label>
+        {onRevealInFolder && (
+          <button
+            type="button"
+            className="btn-secondary btn-sm reveal-folder-btn"
+            onClick={onRevealInFolder}
+          >
+            📂 Show in folder
+          </button>
+        )}
         <div className="properties-list">
           {image.relativePath && (
             <div className="property">

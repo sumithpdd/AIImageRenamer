@@ -273,6 +273,45 @@ export function useImages(
     endAction(action);
   }, [endAction]);
 
+  const organizeFolders = useCallback(async (
+    projectId: string,
+    options: { markToDelete?: boolean; dryRun?: boolean } = {}
+  ) => {
+    const action = 'organize';
+    startAction(action);
+    try {
+      const data = await api.organizeFolders(projectId, {
+        markToDelete: options.markToDelete !== false,
+        dryRun: options.dryRun === true
+      });
+
+      if (data.error && !data.accepted) {
+        showNotification(data.error, 'error');
+        endAction(action);
+        return null;
+      }
+
+      if (data.accepted && data.jobId) {
+        showNotification(data.message || 'Organizing folders in background');
+        onJobStarted?.(data.jobId, 'organize');
+        return data.jobId;
+      }
+
+      showNotification(
+        `Organized ${data.moved || 0} files` +
+          (data.markedToDelete ? `, marked ${data.markedToDelete} to-delete` : '')
+      );
+      await loadImages(projectId);
+      await refreshProject();
+      endAction(action);
+      return data.jobId || null;
+    } catch (err: any) {
+      showNotification(err.message || 'Organize failed', 'error');
+      endAction(action);
+      return null;
+    }
+  }, [showNotification, refreshProject, loadImages, onJobStarted, startAction, endAction]);
+
   const renameSingleImage = useCallback(async (projectId: string, image: any, newName: string) => {
     try {
       const data = await api.renameImage(projectId, image.id, newName);
@@ -291,18 +330,41 @@ export function useImages(
     }
   }, [showNotification]);
 
-  const removeImage = useCallback(async (projectId: string, image: any, deleteFile = false) => {
+  const removeImage = useCallback(async (projectId: string, image: any, deleteFile = true) => {
     try {
-      await api.deleteImage(projectId, image.id, deleteFile);
+      const data = await api.deleteImage(projectId, image.id, deleteFile);
+      if (data.error) {
+        showNotification(data.error, 'error');
+        return;
+      }
       setImages(prev => prev.filter(img => img.id !== image.id));
       setSelectedImages(prev => {
         const newSet = new Set(prev);
         newSet.delete(image.id);
         return newSet;
       });
-      showNotification('Image removed');
+      showNotification(
+        deleteFile
+          ? `Deleted ${image.currentName} from project and disk`
+          : `Removed ${image.currentName} from project`
+      );
     } catch (err) {
       showNotification('Failed to remove image', 'error');
+    }
+  }, [showNotification]);
+
+  const revealImageInFolder = useCallback(async (image: any) => {
+    if (!image?.path) {
+      showNotification('No local path for this image', 'warning');
+      return;
+    }
+    try {
+      const data = await api.revealInFolder(image.path);
+      if (data.error) {
+        showNotification(data.error, 'error');
+      }
+    } catch (err) {
+      showNotification('Could not open folder', 'error');
     }
   }, [showNotification]);
 
@@ -333,6 +395,57 @@ export function useImages(
       return data;
     } catch (err) {
       showNotification('Failed to update tags', 'error');
+      return null;
+    }
+  }, [showNotification]);
+
+  const batchUpdateMetadata = useCallback(async (
+    projectId: string,
+    updates: Array<{
+      imageId: string;
+      suggestedName?: string;
+      title?: string;
+      description?: string;
+      category?: string;
+      subcategory?: string;
+      scene?: string;
+      tags?: string[];
+    }>
+  ) => {
+    if (updates.length === 0) {
+      showNotification('No changes to save', 'warning');
+      return null;
+    }
+
+    try {
+      const data = await api.batchUpdateImageMetadata(projectId, updates);
+      if (data.error) {
+        showNotification(data.error, 'error');
+        return null;
+      }
+
+      const byId = new Map(
+        (data.results || [])
+          .filter((r: any) => r.success && r.image)
+          .map((r: any) => [r.imageId, r.image])
+      );
+
+      setImages(prev =>
+        prev.map(img => {
+          const fresh = byId.get(img.id);
+          return fresh ? { ...img, ...fresh, id: img.id } : img;
+        })
+      );
+
+      if (data.failed > 0) {
+        showNotification(`Saved ${data.updated}, ${data.failed} failed`, 'warning');
+      } else {
+        showNotification(`Saved metadata for ${data.updated} images`);
+      }
+
+      return { updated: data.updated || 0, failed: data.failed || 0 };
+    } catch (err) {
+      showNotification('Failed to save metadata', 'error');
       return null;
     }
   }, [showNotification]);
@@ -417,10 +530,13 @@ export function useImages(
     renameWithAI,
     cleanPatterns,
     removeDuplicates,
+    organizeFolders,
     renameSingleImage,
     removeImage,
+    revealImageInFolder,
     updateImageTags,
     batchUpdateTags,
+    batchUpdateMetadata,
     toggleSelect,
     selectAll,
     resetImages

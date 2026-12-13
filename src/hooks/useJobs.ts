@@ -13,7 +13,7 @@ export interface Job {
   id: string;
   projectId: string;
   projectName: string;
-  type: 'scan' | 'analyze' | 'rename' | 'cleanup';
+  type: 'scan' | 'analyze' | 'rename' | 'cleanup' | 'organize';
   status: 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
   priority: string;
   progress: number;
@@ -344,7 +344,8 @@ export function formatJobType(type: string): string {
     scan: 'Folder Scan',
     analyze: 'AI Analysis',
     rename: 'Batch Rename',
-    cleanup: 'Pattern Cleanup'
+    cleanup: 'Pattern Cleanup',
+    organize: 'Organize Folders'
   };
   return types[type] || type;
 }
@@ -374,7 +375,8 @@ export function getJobTypeIcon(type: string): string {
     scan: '🔍',
     analyze: '🤖',
     rename: '✏️',
-    cleanup: '🧹'
+    cleanup: '🧹',
+    organize: '📂'
   };
   return icons[type] || '📋';
 }

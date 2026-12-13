@@ -111,11 +111,25 @@ export const renameImagesBatch = async (
   });
 };
 
-export const deleteImage = async (projectId: string, imageId: string, deleteFile = false) => {
+export const deleteImage = async (
+  projectId: string,
+  imageId: string,
+  deleteFile = true
+) => {
   const res = await fetch(
     `${API_BASE}/projects/${projectId}/images/${imageId}?deleteFile=${deleteFile}`,
     { method: 'DELETE' }
   );
+  return res.json();
+};
+
+/** Open the local file/folder in Explorer (local Next.js server only) */
+export const revealInFolder = async (filePath: string) => {
+  const res = await fetch(`${API_BASE}/reveal`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: filePath })
+  });
   return res.json();
 };
 
@@ -125,6 +139,20 @@ export const cleanupDuplicates = async (projectId: string) => {
     method: 'POST'
   });
   return res.json();
+};
+
+/** Move images into category/relationship folders; optionally mark junk as to-delete */
+export const organizeFolders = async (
+  projectId: string,
+  options: { markToDelete?: boolean; dryRun?: boolean } = {},
+  asyncMode = true
+) => {
+  const query = asyncMode ? '?async=true' : '?async=false';
+  return startAsyncJob(`${API_BASE}/projects/${projectId}/organize${query}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(options)
+  });
 };
 
 // Jobs
@@ -185,6 +213,27 @@ export const batchUpdateImageTags = async (
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ imageIds, ...ops })
+  });
+  return res.json();
+};
+
+export const batchUpdateImageMetadata = async (
+  projectId: string,
+  updates: Array<{
+    imageId: string;
+    suggestedName?: string;
+    title?: string;
+    description?: string;
+    category?: string;
+    subcategory?: string;
+    scene?: string;
+    tags?: string[];
+  }>
+) => {
+  const res = await fetch(`${API_BASE}/projects/${projectId}/images/batch-update`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ updates })
   });
   return res.json();
 };

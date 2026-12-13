@@ -5,9 +5,10 @@ import { AnimatePresence } from 'framer-motion';
 import { Header } from '@/components/Header';
 import { Notification } from '@/components/Notification';
 import { ProjectsView } from '@/components/ProjectsView';
-import { ProjectView } from '@/components/ProjectView';
+import { ProjectView, ImageSortKey, ImageSortDir } from '@/components/ProjectView';
 import { ImagePreview } from '@/components/ImagePreview';
 import { CreateProjectModal } from '@/components/CreateProjectModal';
+import { MetadataSpreadsheet } from '@/components/MetadataSpreadsheet';
 import { JobViewer } from '@/components/JobViewer';
 import { RunningJobsBar } from '@/components/RunningJobsBar';
 import { useNotification } from '@/hooks/useNotification';
@@ -20,16 +21,20 @@ const ACTION_BY_JOB_TYPE: Record<string, string> = {
   scan: 'scan',
   analyze: 'analyze',
   rename: 'rename',
-  cleanup: 'duplicates'
+  cleanup: 'duplicates',
+  organize: 'organize'
 };
 
 export default function Home() {
   const [view, setView] = useState('projects');
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
+  const [sortKey, setSortKey] = useState<ImageSortKey>('name');
+  const [sortDir, setSortDir] = useState<ImageSortDir>('asc');
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [previewImage, setPreviewImage] = useState<any>(null);
   const [showCreateProject, setShowCreateProject] = useState(false);
+  const [showSpreadsheet, setShowSpreadsheet] = useState(false);
   const [health, setHealth] = useState({ hasGemini: false, hasFirebase: false });
 
   const { notification, showNotification } = useNotification();
@@ -59,10 +64,13 @@ export default function Home() {
     renameWithAI,
     cleanPatterns,
     removeDuplicates,
+    organizeFolders,
     renameSingleImage,
     removeImage,
+    revealImageInFolder,
     updateImageTags,
     batchUpdateTags,
+    batchUpdateMetadata,
     toggleSelect,
     selectAll,
     resetImages,
@@ -158,7 +166,17 @@ export default function Home() {
     });
   }, [images]);
 
-  // Filter images based on current filter, tags, and search query
+  const handleSortChange = useCallback((key: ImageSortKey) => {
+    setSortKey(key);
+    // Newest / largest first feels natural for date & size
+    setSortDir(key === 'date' || key === 'size' ? 'desc' : 'asc');
+  }, []);
+
+  const handleToggleSortDir = useCallback(() => {
+    setSortDir(prev => (prev === 'asc' ? 'desc' : 'asc'));
+  }, []);
+
+  // Filter + sort images based on current controls
   const filteredImages = useMemo(() => {
     let base = images;
 
@@ -178,6 +196,11 @@ export default function Home() {
       case 'pending':
         base = base.filter(img => !img.suggestedName && !img.renamed);
         break;
+      case 'to-delete':
+        base = base.filter(img =>
+          (img.metadata?.tags || []).some((t: string) => String(t).toLowerCase() === 'to-delete')
+        );
+        break;
       default:
         break;
     }
@@ -190,35 +213,75 @@ export default function Home() {
       });
     }
 
-    if (!search.trim()) return base;
+    if (search.trim()) {
+      const q = search.toLowerCase();
+      base = base.filter(img => {
+        const nameMatch =
+          img.currentName?.toLowerCase().includes(q) ||
+          img.originalName?.toLowerCase().includes(q) ||
+          img.suggestedName?.toLowerCase().includes(q) ||
+          img.relativePath?.toLowerCase().includes(q) ||
+          img.relativeDir?.toLowerCase().includes(q);
 
-    const q = search.toLowerCase();
-    return base.filter(img => {
-      const nameMatch =
-        img.currentName?.toLowerCase().includes(q) ||
-        img.originalName?.toLowerCase().includes(q) ||
-        img.suggestedName?.toLowerCase().includes(q) ||
-        img.relativePath?.toLowerCase().includes(q) ||
-        img.relativeDir?.toLowerCase().includes(q);
+        const title = img.metadata?.title || '';
+        const desc = img.metadata?.description || img.aiDescription || '';
+        const tags = (img.metadata?.tags || []).join(' ');
+        const category = img.metadata?.category || '';
+        const subcategory = img.metadata?.subcategory || '';
+        const scene = img.metadata?.scene || '';
 
-      const title = img.metadata?.title || '';
-      const desc = img.metadata?.description || img.aiDescription || '';
-      const tags = (img.metadata?.tags || []).join(' ');
-      const category = img.metadata?.category || '';
-      const subcategory = img.metadata?.subcategory || '';
-      const scene = img.metadata?.scene || '';
+        const metaMatch =
+          title.toLowerCase().includes(q) ||
+          desc.toLowerCase().includes(q) ||
+          tags.toLowerCase().includes(q) ||
+          category.toLowerCase().includes(q) ||
+          subcategory.toLowerCase().includes(q) ||
+          scene.toLowerCase().includes(q);
 
-      const metaMatch =
-        title.toLowerCase().includes(q) ||
-        desc.toLowerCase().includes(q) ||
-        tags.toLowerCase().includes(q) ||
-        category.toLowerCase().includes(q) ||
-        subcategory.toLowerCase().includes(q) ||
-        scene.toLowerCase().includes(q);
+        return nameMatch || metaMatch;
+      });
+    }
 
-      return nameMatch || metaMatch;
+    const dir = sortDir === 'asc' ? 1 : -1;
+    const sorted = [...base].sort((a, b) => {
+      let cmp = 0;
+      switch (sortKey) {
+        case 'date': {
+          const da = new Date(a.analyzedAt || a.scannedAt || a.createdAt || 0).getTime();
+          const db = new Date(b.analyzedAt || b.scannedAt || b.createdAt || 0).getTime();
+          cmp = da - db;
+          break;
+        }
+        case 'size':
+          cmp = (a.size || 0) - (b.size || 0);
+          break;
+        case 'path':
+          cmp = String(a.relativePath || a.relativeDir || '').localeCompare(
+            String(b.relativePath || b.relativeDir || ''),
+            undefined,
+            { sensitivity: 'base' }
+          );
+          break;
+        case 'status':
+          cmp = String(a.status || '').localeCompare(String(b.status || ''), undefined, {
+            sensitivity: 'base'
+          });
+          break;
+        case 'name':
+        default:
+          cmp = String(a.currentName || a.originalName || '').localeCompare(
+            String(b.currentName || b.originalName || ''),
+            undefined,
+            { sensitivity: 'base', numeric: true }
+          );
+          break;
+      }
+      if (cmp !== 0) return cmp * dir;
+      return String(a.id || '').localeCompare(String(b.id || '')) * dir;
     });
-  }, [images, filter, search, selectedTags]);
+
+    return sorted;
+  }, [images, filter, search, selectedTags, sortKey, sortDir]);
 
   const stats = useMemo(() => ({
     total: images.length,
@@ -335,6 +398,48 @@ export default function Home() {
     }
   };
 
+  const handleOrganizeFolders = async () => {
+    if (
+      currentProject &&
+      confirm(
+        `Organize images under ${currentProject.folderPath} into category folders (Screenshots, Presentations, Products, …), nest by relationship tags, and mark junk as to-delete?`
+      )
+    ) {
+      await organizeFolders(currentProject.id, { markToDelete: true });
+    }
+  };
+
+  const spreadsheetImages = useMemo(() => {
+    if (selectedImages.size > 0) {
+      return images.filter(img => selectedImages.has(img.id));
+    }
+    return filteredImages.slice(0, 200);
+  }, [images, selectedImages, filteredImages]);
+
+  const handleOpenSpreadsheet = () => {
+    if (spreadsheetImages.length === 0) {
+      showNotification('Select images first (or filter the grid)', 'warning');
+      return;
+    }
+    if (selectedImages.size === 0 && filteredImages.length > 200) {
+      showNotification('Opening first 200 filtered images — select specific ones for a smaller sheet', 'info');
+    }
+    setShowSpreadsheet(true);
+  };
+
+  const handleSaveSpreadsheet = async (updates: Array<{
+    imageId: string;
+    suggestedName?: string;
+    title?: string;
+    description?: string;
+    category?: string;
+    subcategory?: string;
+    tags?: string[];
+  }>) => {
+    if (!currentProject) return null;
+    return batchUpdateMetadata(currentProject.id, updates);
+  };
+
   const handleRenameSingle = (image: any, newName: string) => {
     if (currentProject) {
       renameSingleImage(currentProject.id, image, newName);
@@ -342,9 +447,18 @@ export default function Home() {
   };
 
   const handleDeleteImage = (image: any) => {
-    if (currentProject && confirm(`Remove ${image.currentName}?`)) {
-      removeImage(currentProject.id, image, false);
+    if (
+      currentProject &&
+      confirm(
+        `Delete "${image.currentName}" from the project AND from disk?\n\n${image.path || currentProject.folderPath}`
+      )
+    ) {
+      removeImage(currentProject.id, image, true);
     }
+  };
+
+  const handleRevealImage = (image: any) => {
+    revealImageInFolder(image);
   };
 
   const handleSelectAll = () => {
@@ -394,6 +508,10 @@ export default function Home() {
               setFilter={setFilter}
               search={search}
               setSearch={setSearch}
+              sortKey={sortKey}
+              sortDir={sortDir}
+              onSortChange={handleSortChange}
+              onToggleSortDir={handleToggleSortDir}
               selectedTags={selectedTags}
               projectTags={projectTags}
               onToggleTagFilter={handleToggleTagFilter}
@@ -410,11 +528,14 @@ export default function Home() {
               onRenameWithAI={handleRenameWithAI}
               onCleanPatterns={handleCleanPatterns}
               onRemoveDuplicates={handleRemoveDuplicates}
+              onOrganizeFolders={handleOrganizeFolders}
+              onEditSpreadsheet={handleOpenSpreadsheet}
               onToggleSelect={toggleSelect}
               onSelectAll={handleSelectAll}
               onPreview={setPreviewImage}
               onRename={handleRenameSingle}
               onDelete={handleDeleteImage}
+              onRevealInFolder={handleRevealImage}
             />
           </>
         )}
@@ -444,12 +565,23 @@ export default function Home() {
               handleDeleteImage(previewImage);
               setPreviewImage(null);
             }}
+            onRevealInFolder={() => handleRevealImage(previewImage)}
             onAddTag={handlePreviewAddTag}
             onRemoveTag={handlePreviewRemoveTag}
             onFilterTag={(tag) => {
               handleToggleTagFilter(tag);
               setPreviewImage(null);
             }}
+          />
+        )}
+      </AnimatePresence>
+
+      <AnimatePresence>
+        {showSpreadsheet && (
+          <MetadataSpreadsheet
+            images={spreadsheetImages}
+            onClose={() => setShowSpreadsheet(false)}
+            onSave={handleSaveSpreadsheet}
           />
         )}
       </AnimatePresence>

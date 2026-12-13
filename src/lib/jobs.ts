@@ -8,7 +8,7 @@ import {
   markFirestoreQuotaExceeded
 } from '@/lib/utils/firestore-quota';
 
-export type JobType = 'scan' | 'analyze' | 'rename' | 'cleanup';
+export type JobType = 'scan' | 'analyze' | 'rename' | 'cleanup' | 'organize';
 export type JobStatus = 'pending' | 'running' | 'completed' | 'failed' | 'cancelled';
 
 export interface JobTarget {
@@ -424,7 +424,8 @@ export function formatJobType(type: JobType): string {
     scan: 'Folder Scan',
     analyze: 'AI Analysis',
     rename: 'Batch Rename',
-    cleanup: 'Pattern Cleanup'
+    cleanup: 'Pattern Cleanup',
+    organize: 'Organize Folders'
   };
   return types[type] || type;
 }

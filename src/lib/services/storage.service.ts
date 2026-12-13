@@ -6,6 +6,7 @@
 import fs from 'fs/promises';
 import path from 'path';
 import { getBucket, isStorageConfigured } from '@/lib/firebase';
+import { formatGoogleError, withRetries } from '@/lib/utils/retry.utils';
 
 // Sanitize project name for storage path
 function sanitizePathSegment(name: string): string {
@@ -98,28 +99,38 @@ export async function uploadImage(
     };
     const contentType = contentTypes[ext] || 'application/octet-stream';
     
-    // Upload to Firebase Storage
-    await file.save(fileBuffer, {
-      metadata: {
-        contentType,
-        metadata: {
-          uploadedAt: new Date().toISOString(),
-          originalPath: localPath
+    await withRetries(
+      async () => {
+        await file.save(fileBuffer, {
+          metadata: {
+            contentType,
+            metadata: {
+              uploadedAt: new Date().toISOString(),
+              originalPath: localPath
+            }
+          }
+        });
+        await file.makePublic();
+      },
+      {
+        retries: 3,
+        baseDelayMs: 1000,
+        onRetry: (err, attempt, delayMs) => {
+          console.warn(
+            `⏳ Upload retry ${attempt} for ${filename} in ${delayMs}ms: ${formatGoogleError(err)}`
+          );
         }
       }
-    });
-    
-    // Make the file publicly readable
-    await file.makePublic();
+    );
     
     // Get public URL
     const url = `https://storage.googleapis.com/${bucket.name}/${storagePath}`;
     
     return { success: true, url, storagePath, skipped: false };
   } catch (error: any) {
-    const message = error?.message || 'Unknown upload error';
+    const message = formatGoogleError(error);
     console.error(`❌ Upload failed for ${filename}:`, message);
-    if (typeof message === 'string' && message.toLowerCase().includes('billing account')) {
+    if (message.toLowerCase().includes('billing account')) {
       return {
         success: false,
         error:
@@ -314,15 +325,30 @@ export async function renameImageInStorage(
       return { success: true };
     }
     
-    // Copy to new location
     const newFile = bucket.file(newPath);
-    await oldFile.copy(newFile);
-    
-    // Make new file public
-    await newFile.makePublic();
-    
-    // Delete old file
-    await oldFile.delete();
+    await withRetries(
+      async () => {
+        // Idempotent: a prior attempt may have copied but failed on delete/public
+        const [newExists] = await newFile.exists();
+        if (!newExists) {
+          await oldFile.copy(newFile);
+        }
+        await newFile.makePublic();
+        const [oldExists] = await oldFile.exists();
+        if (oldExists) {
+          await oldFile.delete();
+        }
+      },
+      {
+        retries: 3,
+        baseDelayMs: 1000,
+        onRetry: (err, attempt, delayMs) => {
+          console.warn(
+            `⏳ Storage rename retry ${attempt} for ${oldFilename} in ${delayMs}ms: ${formatGoogleError(err)}`
+          );
+        }
+      }
+    );
     
     // Get new URL
     const url = `https://storage.googleapis.com/${bucket.name}/${newPath}`;
@@ -330,7 +356,8 @@ export async function renameImageInStorage(
     console.log(`📦 Storage renamed: ${oldFilename} → ${newFilename}`);
     return { success: true, url, storagePath: newPath };
   } catch (error: any) {
-    console.error(`❌ Storage rename failed:`, error.message);
-    return { success: false, error: error.message };
+    const message = formatGoogleError(error);
+    console.error(`❌ Storage rename failed:`, message);
+    return { success: false, error: message };
   }
 }
