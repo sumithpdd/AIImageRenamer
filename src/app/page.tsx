@@ -556,14 +556,31 @@ export default function Home() {
           <ImagePreview
             image={previewImage}
             tagSuggestions={tagSuggestions}
+            imageIndex={Math.max(0, filteredImages.findIndex(img => img.id === previewImage.id))}
+            imageCount={filteredImages.length}
             onClose={() => setPreviewImage(null)}
+            onPrev={() => {
+              const idx = filteredImages.findIndex(img => img.id === previewImage.id);
+              if (idx > 0) setPreviewImage(filteredImages[idx - 1]);
+            }}
+            onNext={() => {
+              const idx = filteredImages.findIndex(img => img.id === previewImage.id);
+              if (idx >= 0 && idx < filteredImages.length - 1) {
+                setPreviewImage(filteredImages[idx + 1]);
+              }
+            }}
             onRename={(newName: string) => {
               handleRenameSingle(previewImage, newName);
               setPreviewImage(null);
             }}
             onDelete={() => {
+              const idx = filteredImages.findIndex(img => img.id === previewImage.id);
+              const next =
+                filteredImages[idx + 1] ||
+                filteredImages[idx - 1] ||
+                null;
               handleDeleteImage(previewImage);
-              setPreviewImage(null);
+              setPreviewImage(next);
             }}
             onRevealInFolder={() => handleRevealImage(previewImage)}
             onAddTag={handlePreviewAddTag}

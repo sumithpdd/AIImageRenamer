@@ -1,17 +1,25 @@
 'use client';
 
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { getImageUrl } from '@/lib/api';
 import { TagEditor } from './TagEditor';
 
+const ZOOM_MIN = 1;
+const ZOOM_MAX = 5;
+const ZOOM_STEP = 0.25;
+
 interface ImagePreviewProps {
   image: any;
   tagSuggestions?: string[];
+  imageIndex?: number;
+  imageCount?: number;
   onClose: () => void;
   onRename: (newName: string) => void;
   onDelete: () => void;
   onRevealInFolder?: () => void;
+  onPrev?: () => void;
+  onNext?: () => void;
   onAddTag?: (tag: string) => void | Promise<void>;
   onRemoveTag?: (tag: string) => void | Promise<void>;
   onFilterTag?: (tag: string) => void;
@@ -20,21 +28,134 @@ interface ImagePreviewProps {
 export function ImagePreview({
   image,
   tagSuggestions = [],
+  imageIndex = 0,
+  imageCount = 1,
   onClose,
   onRename,
   onDelete,
   onRevealInFolder,
+  onPrev,
+  onNext,
   onAddTag,
   onRemoveTag,
   onFilterTag
 }: ImagePreviewProps) {
   const [newName, setNewName] = useState(image.suggestedName || '');
   const [activeTab, setActiveTab] = useState<'overview' | 'analysis' | 'details'>('overview');
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const dragRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null);
+  const viewportRef = useRef<HTMLDivElement>(null);
+
+  const canPrev = Boolean(onPrev) && imageIndex > 0;
+  const canNext = Boolean(onNext) && imageIndex < imageCount - 1;
+
+  // Reset rename field + zoom when navigating to another image
+  useEffect(() => {
+    setNewName(image.suggestedName || '');
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, [image.id, image.suggestedName]);
+
+  const clampZoom = (value: number) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
+
+  const zoomIn = useCallback(() => {
+    setZoom(z => clampZoom(Number((z + ZOOM_STEP).toFixed(2))));
+  }, []);
+
+  const zoomOut = useCallback(() => {
+    setZoom(z => {
+      const next = clampZoom(Number((z - ZOOM_STEP).toFixed(2)));
+      if (next <= 1) setPan({ x: 0, y: 0 });
+      return next;
+    });
+  }, []);
+
+  const resetZoom = useCallback(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+  }, []);
 
   const handleRename = () => {
     if (newName.trim()) {
       onRename(newName.trim());
     }
+  };
+
+  // Keyboard: arrows navigate, +/- zoom, Escape closes, 0 resets zoom
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || target?.isContentEditable) {
+        if (e.key === 'Escape') {
+          (target as HTMLElement).blur();
+        }
+        return;
+      }
+
+      switch (e.key) {
+        case 'ArrowLeft':
+          e.preventDefault();
+          if (canPrev) onPrev?.();
+          break;
+        case 'ArrowRight':
+          e.preventDefault();
+          if (canNext) onNext?.();
+          break;
+        case 'Escape':
+          e.preventDefault();
+          onClose();
+          break;
+        case '+':
+        case '=':
+          e.preventDefault();
+          zoomIn();
+          break;
+        case '-':
+        case '_':
+          e.preventDefault();
+          zoomOut();
+          break;
+        case '0':
+          e.preventDefault();
+          resetZoom();
+          break;
+        default:
+          break;
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [canPrev, canNext, onPrev, onNext, onClose, zoomIn, zoomOut, resetZoom]);
+
+  const onWheel = (e: React.WheelEvent) => {
+    if (e.ctrlKey || e.metaKey || zoom > 1) {
+      e.preventDefault();
+      if (e.deltaY < 0) zoomIn();
+      else zoomOut();
+    }
+  };
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (zoom <= 1) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragRef.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y };
+  };
+
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!dragRef.current || zoom <= 1) return;
+    const dx = e.clientX - dragRef.current.x;
+    const dy = e.clientY - dragRef.current.y;
+    setPan({ x: dragRef.current.panX + dx, y: dragRef.current.panY + dy });
+  };
+
+  const onPointerUp = (e: React.PointerEvent) => {
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    dragRef.current = null;
   };
 
   const metadata = image.metadata || {};
@@ -55,19 +176,68 @@ export function ImagePreview({
         exit={{ scale: 0.9, opacity: 0 }}
         onClick={(e) => e.stopPropagation()}
       >
-        <button className="preview-close" onClick={onClose}>✕</button>
+        <button className="preview-close" onClick={onClose} title="Close (Esc)">✕</button>
 
-        {/* Left: Image */}
-        <div className="preview-image">
-          <img
-            src={getImageUrl(image.path)}
-            alt={image.currentName}
-          />
+        {/* Left: Image + zoom + nav */}
+        <div className="preview-image-pane">
+          <button
+            type="button"
+            className="preview-nav-btn prev"
+            onClick={onPrev}
+            disabled={!canPrev}
+            title="Previous (←)"
+            aria-label="Previous image"
+          >
+            ‹
+          </button>
+
+          <div
+            ref={viewportRef}
+            className={`preview-image ${zoom > 1 ? 'zoomed' : ''}`}
+            onWheel={onWheel}
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
+            onDoubleClick={() => (zoom > 1 ? resetZoom() : setZoom(2))}
+          >
+            <img
+              src={getImageUrl(image.path)}
+              alt={image.currentName}
+              draggable={false}
+              style={{
+                transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+                cursor: zoom > 1 ? 'grab' : 'zoom-in'
+              }}
+            />
+          </div>
+
+          <button
+            type="button"
+            className="preview-nav-btn next"
+            onClick={onNext}
+            disabled={!canNext}
+            title="Next (→)"
+            aria-label="Next image"
+          >
+            ›
+          </button>
+
+          <div className="preview-image-toolbar">
+            <span className="preview-image-counter">
+              {imageCount > 0 ? `${imageIndex + 1} / ${imageCount}` : ''}
+            </span>
+            <div className="preview-zoom-controls">
+              <button type="button" onClick={zoomOut} disabled={zoom <= ZOOM_MIN} title="Zoom out (-)">−</button>
+              <button type="button" onClick={resetZoom} title="Reset zoom (0)">{Math.round(zoom * 100)}%</button>
+              <button type="button" onClick={zoomIn} disabled={zoom >= ZOOM_MAX} title="Zoom in (+)">+</button>
+            </div>
+            <span className="preview-image-hint">← → navigate · scroll/+/- zoom · double-click</span>
+          </div>
         </div>
 
         {/* Right: Info Panels */}
         <div className="preview-sidebar">
-          {/* Tabs */}
           <div className="preview-tabs">
             <button 
               className={`preview-tab ${activeTab === 'overview' ? 'active' : ''}`}
