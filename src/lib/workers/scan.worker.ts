@@ -11,6 +11,8 @@ import { collectMediaFilesRecursive, MediaFileEntry } from '@/lib/utils/fs.utils
 import { updateProject } from '@/lib/services/project.service';
 import { saveImages, clearProjectImages, getProjectImages } from '@/lib/services/image.service';
 import { uploadImage } from '@/lib/services/storage.service';
+import { recordJobUsage } from '@/lib/services/usage.service';
+import { emptyUsage } from '@/lib/usage';
 
 export interface ScanWorkerParams {
   projectId: string;
@@ -350,7 +352,20 @@ export async function runScanWorker(params: ScanWorkerParams): Promise<ScanWorke
       ? `${isRescanOnly ? 'Rescanned' : 'Scanned'} ${outputImages.length} images in ${folderCount || 1} folder(s), ${counts.uploaded} uploaded (${skippedCount} skipped), ${duplicateCount} duplicates`
       : `${isRescanOnly ? 'Rescanned' : 'Scanned'} ${outputImages.length} images in ${folderCount || 1} folder(s), ${duplicateCount} duplicates`;
 
-  await completeJob(jobId, { status, statusMessage });
+  await recordJobUsage({
+    projectId,
+    projectName,
+    jobId,
+    operation: 'scan',
+    usage: emptyUsage(),
+    label: statusMessage
+  });
+
+  await completeJob(jobId, {
+    status,
+    statusMessage,
+    usage: { ...emptyUsage(), costUsd: 0 }
+  });
 
   const imagesWithIds = outputImages.map(img => ({
     ...img,

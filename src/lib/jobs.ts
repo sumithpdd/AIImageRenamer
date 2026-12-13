@@ -49,6 +49,16 @@ export interface Job {
   // Metadata
   createdBy?: string;
   config?: Record<string, any>;
+
+  /** Aggregated Gemini token usage for this job (analyze primarily) */
+  usage?: {
+    input: number;
+    output: number;
+    thinking: number;
+    total: number;
+    costUsd: number;
+    model?: string;
+  };
 }
 
 export const DEFAULT_JOB_LIST_LIMIT = 50;
@@ -268,6 +278,7 @@ export async function updateJobProgress(jobId: string, update: {
 export async function completeJob(jobId: string, params: {
   status: 'completed' | 'failed';
   statusMessage?: string;
+  usage?: Job['usage'];
 }): Promise<Job | null> {
   const job = inMemoryJobs.get(jobId);
   if (!job) return null;
@@ -284,6 +295,10 @@ export async function completeJob(jobId: string, params: {
     (params.status === 'completed' 
       ? `Completed: ${job.successCount} succeeded, ${job.errorCount} failed`
       : `Failed: ${job.errorCount} errors`);
+
+  if (params.usage) {
+    job.usage = params.usage;
+  }
 
   lastProgressFlushAt.delete(jobId);
 

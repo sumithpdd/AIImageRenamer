@@ -7,6 +7,8 @@ import { formatGoogleError } from '@/lib/utils/retry.utils';
 import { updateProjectStats } from '@/lib/services/project.service';
 import { getImage, updateImage } from '@/lib/services/image.service';
 import { renameImageInStorage } from '@/lib/services/storage.service';
+import { recordJobUsage } from '@/lib/services/usage.service';
+import { emptyUsage } from '@/lib/usage';
 
 export interface RenameWorkerParams {
   projectId: string;
@@ -182,11 +184,24 @@ export async function runRenameWorker(params: RenameWorkerParams): Promise<Renam
       ? 'failed'
       : 'completed';
 
+  const statusMessage = shouldStopJob(jobId)
+    ? `Rename cancelled after ${counts.success} files`
+    : `Renamed ${counts.success} files, ${counts.error} failed`;
+
+  // Apply AI names is filesystem-only — no Gemini tokens (analysis already billed separately)
+  await recordJobUsage({
+    projectId,
+    projectName,
+    jobId,
+    operation: 'rename',
+    usage: emptyUsage(),
+    label: statusMessage
+  });
+
   await completeJob(jobId, {
     status,
-    statusMessage: shouldStopJob(jobId)
-      ? `Rename cancelled after ${counts.success} files`
-      : `Renamed ${counts.success} files, ${counts.error} failed`
+    statusMessage: `${statusMessage} · $0.00 AI cost`,
+    usage: { ...emptyUsage(), costUsd: 0 }
   });
 
   return {

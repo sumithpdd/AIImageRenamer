@@ -29,6 +29,14 @@ export interface Job {
   targets?: JobTarget[];
   errors?: string[];
   config?: Record<string, any>;
+  usage?: {
+    input: number;
+    output: number;
+    thinking: number;
+    total: number;
+    costUsd: number;
+    model?: string;
+  };
 }
 
 const ACTIVE_POLL_MS = 3000;

@@ -11,6 +11,7 @@ import { CreateProjectModal } from '@/components/CreateProjectModal';
 import { MetadataSpreadsheet } from '@/components/MetadataSpreadsheet';
 import { JobViewer } from '@/components/JobViewer';
 import { RunningJobsBar } from '@/components/RunningJobsBar';
+import { UsageViewer } from '@/components/UsageViewer';
 import { useNotification } from '@/hooks/useNotification';
 import { useProjects } from '@/hooks/useProjects';
 import { useImages } from '@/hooks/useImages';
@@ -35,6 +36,7 @@ export default function Home() {
   const [previewImage, setPreviewImage] = useState<any>(null);
   const [showCreateProject, setShowCreateProject] = useState(false);
   const [showSpreadsheet, setShowSpreadsheet] = useState(false);
+  const [showUsage, setShowUsage] = useState(false);
   const [health, setHealth] = useState({ hasGemini: false, hasFirebase: false });
 
   const { notification, showNotification } = useNotification();
@@ -483,6 +485,7 @@ export default function Home() {
         jobs={jobs}
         runningJobs={runningJobs}
         onOpenJobs={() => handleOpenJob()}
+        onOpenUsage={() => setShowUsage(true)}
       />
 
       <main className="main">
@@ -611,6 +614,13 @@ export default function Home() {
         onSelectJob={setSelectedJob}
         onCancelJob={cancelJob}
         onRemoveJob={removeJob}
+      />
+
+      <UsageViewer
+        isOpen={showUsage}
+        onClose={() => setShowUsage(false)}
+        projectId={currentProject?.id}
+        projectName={currentProject?.name}
       />
     </div>
   );

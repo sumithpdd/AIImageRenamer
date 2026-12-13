@@ -2,12 +2,20 @@ import fs from 'fs/promises';
 import path from 'path';
 import { getGenAI, getCandidateModels, getDefaultModel } from '@/lib/gemini';
 import { MIME_TYPES } from '@/lib/helpers';
-import { updateJobProgress, completeJob, shouldStopJob } from '@/lib/jobs';
+import { updateJobProgress, completeJob, shouldStopJob, getJob } from '@/lib/jobs';
 import { BATCH_CONCURRENCY, processConcurrently } from '@/lib/utils/batch.utils';
 import { formatGoogleError, isTransientGoogleError, withRetries } from '@/lib/utils/retry.utils';
 import { updateProjectStats } from '@/lib/services/project.service';
 import { getImage, updateImage } from '@/lib/services/image.service';
 import { getOrCreateTaxonomy } from '@/lib/services/taxonomy.service';
+import { recordJobUsage } from '@/lib/services/usage.service';
+import {
+  addUsage,
+  emptyUsage,
+  estimateCostUsd,
+  extractUsageFromResponse,
+  type TokenUsage
+} from '@/lib/usage';
 
 const ANALYSIS_PROMPT = `You are organizing a messy media library for cleanup. Analyze this image and return ONLY valid JSON.
 
@@ -61,6 +69,8 @@ export interface AnalyzeResultItem {
   metadata?: any;
   error?: string;
   success: boolean;
+  usage?: TokenUsage;
+  model?: string;
 }
 
 export interface AnalyzeWorkerResult {
@@ -68,6 +78,8 @@ export interface AnalyzeWorkerResult {
   analyzed: number;
   errors: number;
   jobId: string;
+  usage: TokenUsage;
+  costUsd: number;
 }
 
 async function analyzeSingleImage(
@@ -100,11 +112,12 @@ async function analyzeSingleImage(
 
     let responseText: string | null = null;
     let lastError: any = null;
+    let callUsage = emptyUsage();
 
     for (const tryModel of modelsToTry) {
       try {
         const res = await withRetries(
-          async (attempt) => {
+          async () => {
             const out = await genAI.models.generateContent({
               model: tryModel,
               contents: [
@@ -122,7 +135,7 @@ async function analyzeSingleImage(
               text = (out as any).response?.text?.()?.trim?.() ?? null;
             }
             if (!text) throw new Error('Empty response from Gemini');
-            return { out, text };
+            return { out, text, usage: extractUsageFromResponse(out) };
           },
           {
             retries: 3,
@@ -137,6 +150,7 @@ async function analyzeSingleImage(
 
         usedModel = tryModel;
         responseText = res.text;
+        callUsage = res.usage;
         break;
       } catch (modelError: any) {
         lastError = modelError;
@@ -257,7 +271,14 @@ async function analyzeSingleImage(
       metadata
     });
 
-    return { imageId, suggestedName, metadata, success: true };
+    return {
+      imageId,
+      suggestedName,
+      metadata,
+      success: true,
+      usage: callUsage,
+      model: usedModel
+    };
   } catch (err: any) {
     const message = formatGoogleError(err);
     try {
@@ -281,10 +302,19 @@ export async function runAnalyzeWorker(params: AnalyzeWorkerParams): Promise<Ana
 
   if (!genAI) {
     await completeJob(jobId, { status: 'failed', statusMessage: 'Gemini API key not configured' });
-    return { results: [], analyzed: 0, errors: imageIds.length, jobId };
+    return {
+      results: [],
+      analyzed: 0,
+      errors: imageIds.length,
+      jobId,
+      usage: emptyUsage(),
+      costUsd: 0
+    };
   }
 
   const counts = { success: 0, error: 0 };
+  let totalUsage = emptyUsage();
+  let lastModel = getDefaultModel();
 
   const results = await processConcurrently(
     imageIds,
@@ -306,6 +336,11 @@ export async function runAnalyzeWorker(params: AnalyzeWorkerParams): Promise<Ana
 
       const result = await analyzeSingleImage(projectId, imageId, genAI);
 
+      if (result.usage) {
+        totalUsage = addUsage(totalUsage, result.usage);
+      }
+      if (result.model) lastModel = result.model;
+
       if (result.success) {
         counts.success++;
         await updateJobProgress(jobId, {
@@ -313,7 +348,12 @@ export async function runAnalyzeWorker(params: AnalyzeWorkerParams): Promise<Ana
           currentTarget: {
             name: targetLabel,
             status: 'completed',
-            data: { suggestedName: result.suggestedName, title: result.metadata?.title, imageId }
+            data: {
+              suggestedName: result.suggestedName,
+              title: result.metadata?.title,
+              imageId,
+              tokens: result.usage?.total
+            }
           }
         });
       } else if (result.error !== 'Cancelled') {
@@ -343,23 +383,51 @@ export async function runAnalyzeWorker(params: AnalyzeWorkerParams): Promise<Ana
     await updateProjectStats(projectId, { analyzedCount: counts.success });
   }
 
+  const costUsd = estimateCostUsd(totalUsage, lastModel);
+  const job = await getJob(jobId);
+  const projectName = job?.projectName || projectId;
+
+  if (totalUsage.total > 0) {
+    await recordJobUsage({
+      projectId,
+      projectName,
+      jobId,
+      operation: 'analyze',
+      model: lastModel,
+      usage: totalUsage,
+      label: `Analyzed ${counts.success}/${imageIds.length} images`
+    });
+  }
+
   const status = shouldStopJob(jobId)
     ? 'failed'
     : counts.error === imageIds.length
       ? 'failed'
       : 'completed';
 
+  const costNote =
+    totalUsage.total > 0
+      ? ` · ${totalUsage.total.toLocaleString()} tokens (~$${costUsd < 0.01 ? costUsd.toFixed(4) : costUsd.toFixed(2)})`
+      : '';
+
   await completeJob(jobId, {
     status,
     statusMessage: shouldStopJob(jobId)
-      ? `Analysis cancelled after ${counts.success} images`
-      : `Analyzed ${counts.success} images, ${counts.error} failed`
+      ? `Analysis cancelled after ${counts.success} images${costNote}`
+      : `Analyzed ${counts.success} images, ${counts.error} failed${costNote}`,
+    usage: {
+      ...totalUsage,
+      costUsd,
+      model: lastModel
+    }
   });
 
   return {
     results,
     analyzed: counts.success,
     errors: counts.error,
-    jobId
+    jobId,
+    usage: totalUsage,
+    costUsd
   };
 }

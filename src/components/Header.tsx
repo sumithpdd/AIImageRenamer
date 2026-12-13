@@ -12,6 +12,7 @@ interface HeaderProps {
   jobs?: Job[];
   runningJobs?: Job[];
   onOpenJobs?: () => void;
+  onOpenUsage?: () => void;
 }
 
 export function Header({ 
@@ -21,7 +22,8 @@ export function Header({
   onBackToProjects,
   jobs = [],
   runningJobs = [],
-  onOpenJobs 
+  onOpenJobs,
+  onOpenUsage
 }: HeaderProps) {
   const activeCount = runningJobs.length;
   return (
@@ -50,6 +52,16 @@ export function Header({
       </motion.div>
 
       <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+        {onOpenUsage && (
+          <button
+            className="btn-secondary"
+            onClick={onOpenUsage}
+            style={{ display: 'flex', alignItems: 'center', gap: '8px' }}
+            title="Token usage & spend"
+          >
+            <span>Usage</span>
+          </button>
+        )}
         {/* Always show jobs button */}
         {onOpenJobs && (
           <button 

@@ -160,6 +160,14 @@ export function JobViewer({
                               {job.processedItems}/{job.totalItems} ({job.progress}%)
                             </div>
                           )}
+                          {!isRunning && job.usage && job.usage.total > 0 && (
+                            <div className="job-item-progress" style={{ fontSize: '0.7rem', marginTop: '4px', color: 'var(--text-muted)' }}>
+                              {job.usage.total.toLocaleString()} tok · $
+                              {job.usage.costUsd < 0.01
+                                ? job.usage.costUsd.toFixed(4)
+                                : job.usage.costUsd.toFixed(2)}
+                            </div>
+                          )}
                         </div>
                         <div className="job-item-status">
                           <span 
@@ -296,6 +304,44 @@ function JobDetails({ job, onCancel, onRemove }: JobDetailsProps) {
             <span className="info-value error">{job.errorCount}</span>
           </div>
         </div>
+
+        {job.usage && (
+          <div className="info-section">
+            <h4>Token usage</h4>
+            <div className="info-row">
+              <span className="info-label">Total</span>
+              <span className="info-value">
+                {(job.usage.total || 0).toLocaleString()} tokens
+              </span>
+            </div>
+            <div className="info-row">
+              <span className="info-label">In / Out</span>
+              <span className="info-value">
+                {(job.usage.input || 0).toLocaleString()} / {(job.usage.output || 0).toLocaleString()}
+              </span>
+            </div>
+            {job.usage.thinking > 0 && (
+              <div className="info-row">
+                <span className="info-label">Thinking</span>
+                <span className="info-value">{job.usage.thinking.toLocaleString()}</span>
+              </div>
+            )}
+            <div className="info-row">
+              <span className="info-label">Est. cost</span>
+              <span className="info-value">
+                {job.usage.costUsd < 0.01 && job.usage.costUsd > 0
+                  ? `$${job.usage.costUsd.toFixed(4)}`
+                  : `$${(job.usage.costUsd || 0).toFixed(2)}`}
+              </span>
+            </div>
+            {job.usage.model && (
+              <div className="info-row">
+                <span className="info-label">Model</span>
+                <span className="info-value mono">{job.usage.model}</span>
+              </div>
+            )}
+          </div>
+        )}
       </div>
       
       {/* Targets List */}

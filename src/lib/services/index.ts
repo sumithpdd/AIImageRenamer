@@ -46,6 +46,14 @@ export {
 } from './metadata.service';
 export type { MetadataPatch, MetadataUpdateResult } from './metadata.service';
 
+export {
+  recordUsageEvent,
+  recordJobUsage,
+  listUsageEvents,
+  summarizeEvents
+} from './usage.service';
+export type { UsageSummary } from './usage.service';
+
 // Storage operations
 export {
   uploadImage,

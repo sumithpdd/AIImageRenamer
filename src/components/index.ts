@@ -11,3 +11,4 @@ export { TagEditor } from './TagEditor';
 export { TagFilterBar } from './TagFilterBar';
 export { MetadataSpreadsheet } from './MetadataSpreadsheet';
 export { RunningJobsBar } from './RunningJobsBar';
+export { UsageViewer } from './UsageViewer';
